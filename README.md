@@ -14,6 +14,20 @@ npm install
 
 ---
 
+## Regions
+
+All tasks that take a region accept both the friendly name and the internal code interchangeably (case-insensitive):
+
+| Friendly name | Internal code |
+|---|---|
+| `NOVA` | `us` |
+| `EU` | `eu` |
+| `US` | `li` |
+
+Examples: `740:NOVA`, `822:EU`, `910:US` — or equivalently `740:us`, `822:eu`, `910:li`.
+
+---
+
 ## Available Tasks
 
 | Command | Purpose |
@@ -44,9 +58,9 @@ Moves one or more hotels from a source chain to a target chain. Append-only: ins
 
 | Option | Required | Description |
 |---|---|---|
-| `--hotels <ids>` | one of A or B | Comma-separated `snt_hotel_id:region` pairs e.g. `740:us,822:eu` |
+| `--hotels <ids>` | one of A or B | Comma-separated `snt_hotel_id:region` pairs e.g. `740:NOVA,822:EU` |
 | `--siteUrls <urls>` | one of A or B | Comma-separated IBE site URLs |
-| `--region <region>` | no | Default region fallback when `:region` is omitted per token |
+| `--region <region>` | no | Default region fallback when `:region` is omitted per token (e.g. `NOVA`) |
 | `--targetChainName` | yes | Target chain name |
 | `--targetClientId` | yes | Target chain OAuth client ID |
 | `--targetClientSecret` | yes | Target chain OAuth client secret |
@@ -57,14 +71,14 @@ Moves one or more hotels from a source chain to a target chain. Append-only: ins
 ```bash
 # Dry run — inspect what would change, nothing committed
 npm run task -- chain-migrate \
-  --hotels=740:us,822:us \
+  --hotels=740:NOVA,822:NOVA \
   --targetChainName="Dev Hotel" \
   --targetClientId="420ae0a1..." \
   --targetClientSecret="8eca04c7..."
 
 # Execute — commits DB changes and clears Redis token cache
 npm run task -- chain-migrate \
-  --hotels=740:us,822:us \
+  --hotels=740:NOVA,822:NOVA \
   --targetChainName="Dev Hotel" \
   --targetClientId="420ae0a1..." \
   --targetClientSecret="8eca04c7..." \
@@ -81,7 +95,7 @@ npm run task -- chain-migrate \
 # All hotels share the same region — use --region as fallback
 npm run task -- chain-migrate \
   --hotels=740,822 \
-  --region=us \
+  --region=US \
   --targetChainName="New Chain" \
   --targetClientId="xxxx" \
   --targetClientSecret="yyyy" \
@@ -94,7 +108,7 @@ The following traces exactly what happens when this command runs:
 
 ```bash
 npm run task -- chain-migrate \
-  --hotels=740:us,822:us \
+  --hotels=740:NOVA,822:NOVA \
   --targetChainName="Dev Hotel" \
   --targetClientId="420ae0a1..." \
   --targetClientSecret="8eca04c7..." \
@@ -111,7 +125,7 @@ npm run task -- chain-migrate \
 
 ```js
 {
-  hotels: '740:us,822:us',
+  hotels: '740:NOVA,822:NOVA',
   targetChainName: 'Dev Hotel',
   targetClientId: '420ae0a1...',
   targetClientSecret: '8eca04c7...',
@@ -141,7 +155,7 @@ The commander action is `wrapTask(run)`. Before calling `run()`, `wrapTask`:
 
 **Step 5 — resolve hotel identifiers → internal `hotels.id`**
 
-`parseHotelPairs` splits `'740:us,822:us'` into two `{ sntHotelId, region }` pairs. For each pair, `resolveHotels` queries `hotels_settings` to find the matching internal `hotels.id`. Only hotels with `status = 'active'` are returned — suspended hotels are excluded and produce a "No hotel found" error.
+`parseHotelPairs` splits `'740:NOVA,822:NOVA'` into two `{ sntHotelId, region }` pairs. `normalizeRegion` maps `NOVA` → `us` before the DB query. For each pair, `resolveHotels` queries `hotels_settings` to find the matching internal `hotels.id`. Only hotels with `status = 'active'` are returned — suspended hotels are excluded and produce a "No hotel found" error.
 
 ```sql
 SELECT s.hotel_id FROM hotels_settings s
@@ -293,7 +307,7 @@ Updates three fields on `hotels` in a single statement. **Exactly one hotel must
 
 ```bash
 npm run task -- update-hotel-name \
-  --hotel=740:us \
+  --hotel=740:NOVA \
   --newName="Grand Hyatt" \
   --execute
 ```
@@ -313,10 +327,10 @@ npm run task -- update-hotel-name \
 
 | Option | Required | Description |
 |---|---|---|
-| `--hotel <id>` | one of A, B, or C | Single `snt_hotel_id:region` (e.g. `740:us`) |
+| `--hotel <id>` | one of A, B, or C | Single `snt_hotel_id:region` (e.g. `740:NOVA`, `822:EU`, `910:US`) |
 | `--siteUrl <url>` | one of A, B, or C | Current IBE site URL (identifies the hotel) |
 | `--ibeHotelId <id>` | one of A, B, or C | Internal `hotels.id` — use when `snt_hotel_id/region` is ambiguous |
-| `--region <region>` | no | Default region fallback |
+| `--region <region>` | no | Default region fallback (e.g. `NOVA`) |
 | `--newName <name>` | yes | New name — sets `hotel_name`, `hotel_title`, and `hotel_code` (PascalCase) |
 | `--execute` | no | Commit changes (default: dry run) |
 
@@ -328,7 +342,7 @@ Updates the IBE site URL (`hotels_settings.attribute_value` where `attribute_cod
 
 ```bash
 npm run task -- update-site-url \
-  --hotel=740:us \
+  --hotel=740:NOVA \
   --newUrl=https://newurl.ibe.stayntouch.com \
   --execute
 ```
@@ -342,10 +356,10 @@ npm run task -- update-site-url \
 
 | Option | Required | Description |
 |---|---|---|
-| `--hotel <id>` | one of A, B, or C | Single `snt_hotel_id:region` (e.g. `740:us`) |
+| `--hotel <id>` | one of A, B, or C | Single `snt_hotel_id:region` (e.g. `740:NOVA`, `822:EU`, `910:US`) |
 | `--siteUrl <url>` | one of A, B, or C | Current IBE site URL (identifies the hotel) |
 | `--ibeHotelId <id>` | one of A, B, or C | Internal `hotels.id` — use when `snt_hotel_id/region` is ambiguous |
-| `--region <region>` | no | Default region fallback |
+| `--region <region>` | no | Default region fallback (e.g. `NOVA`) |
 | `--newUrl <url>` | yes | New IBE site URL |
 | `--execute` | no | Commit changes (default: dry run) |
 
@@ -376,7 +390,7 @@ npm run task -- feature-toggle \
 
 # Per-hotel — enable for specific hotels
 npm run task -- feature-toggle \
-  --hotels=740:us,822:eu \
+  --hotels=740:NOVA,822:EU \
   --feature=disable_translations_api \
   --enable \
   --execute
@@ -391,9 +405,9 @@ npm run task -- feature-toggle \
 
 | Option | Required | Description |
 |---|---|---|
-| `--hotels <ids>` | no | Comma-separated `snt_hotel_id:region` pairs — triggers per-hotel mode |
+| `--hotels <ids>` | no | Comma-separated `snt_hotel_id:region` pairs (e.g. `740:NOVA,822:EU`) — triggers per-hotel mode |
 | `--siteUrls <urls>` | no | Comma-separated IBE site URLs — triggers per-hotel mode |
-| `--region <region>` | no | Default region fallback |
+| `--region <region>` | no | Default region fallback (e.g. `NOVA`) |
 | `--feature <code>` | yes | `feature_code` from the `features` table |
 | `--enable` | one of | Enable the feature |
 | `--disable` | one of | Disable the feature |
