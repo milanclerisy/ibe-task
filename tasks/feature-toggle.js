@@ -2,13 +2,12 @@
 
 const { QueryTypes } = require('sequelize');
 const { resolveHotels } = require('../lib/resolve-hotels');
-const { splitList, parseHotelPairs } = require('../lib/args');
+const { splitList } = require('../lib/args');
 const { wrapTask } = require('../lib/wrap-task');
 
 async function run(options, sequelize, transaction) {
-  const pairs = parseHotelPairs(options.hotels, options.region);
-  const siteUrls = splitList(options.siteUrls);
-  const isGlobal = pairs.length === 0 && siteUrls.length === 0;
+  const ibeHotelIds = splitList(options.ibeHotelIds).map(Number);
+  const isGlobal = ibeHotelIds.length === 0;
 
   if (options.enable && options.disable) {
     throw new Error('Specify either --enable or --disable, not both.');
@@ -30,10 +29,7 @@ async function run(options, sequelize, transaction) {
   if (isGlobal) {
     console.log(` Scope           : GLOBAL (enabled_globally on features table)`);
   } else {
-    if (pairs.length)
-      console.log(` snt_hotel_id(s) : ${pairs.map(p => `${p.sntHotelId}:${p.region}`).join(', ')}`);
-    if (siteUrls.length)
-      console.log(` siteUrl(s)      : ${siteUrls.join(', ')}`);
+    console.log(` ibeHotelId(s)   : ${ibeHotelIds.join(', ')}`);
   }
   console.log(` Feature         : ${options.feature}`);
   console.log(` Action          : ${action}`);
@@ -75,7 +71,7 @@ async function run(options, sequelize, transaction) {
   }
 
   // 2b) Per-hotel mode — resolve identifiers → internal hotels.id
-  const resolved = await resolveHotels({ pairs, siteUrls }, sequelize, transaction);
+  const resolved = await resolveHotels({ ibeHotelIds }, sequelize, transaction);
   const hotelIds = resolved.map(r => r.hotelId);
 
   // 3) Get snt_hotel_id + region for each resolved hotel from hotels_settings
@@ -125,17 +121,11 @@ function register(program) {
     .command('feature-toggle')
     .description(
       'Enable or disable a feature flag.\n' +
-        'Global mode  : omit --hotels/--siteUrls → sets enabled_globally on the features table.\n' +
-        'Per-hotel mode: provide --hotels or --siteUrls → upserts into hotel_feature_toggles.\n' +
+        'Global mode  : omit --ibeHotelIds → sets enabled_globally on the features table.\n' +
+        'Per-hotel mode: provide --ibeHotelIds → upserts into hotel_feature_toggles.\n' +
         'Defaults to DRY RUN — pass --execute to commit.',
     )
-    .option(
-      '--hotels <ids>',
-      'Comma-separated snt_hotel_id:region pairs (e.g. 740:us,822:eu). ' +
-        'Omit :region per token if using --region as fallback.',
-    )
-    .option('--siteUrls <urls>', 'Comma-separated IBE site URLs')
-    .option('--region <region>', 'Default region fallback for tokens without their own :region')
+    .option('--ibeHotelIds <ids>', 'Comma-separated internal hotels.id values (e.g. 691,822)')
     .requiredOption('--feature <code>', 'feature_code to toggle (from features table)')
     .option('--enable', 'Enable the feature')
     .option('--disable', 'Disable the feature')

@@ -7,7 +7,7 @@ describe('chain-migrate: run()', () => {
   let sequelize, transaction;
 
   const BASE_OPTIONS = {
-    hotels: '740:us',
+    ibeHotelIds: '1',
     targetChainName: 'New Chain',
     targetClientId: 'client-abc',
     targetClientSecret: 'secret-xyz',
@@ -22,7 +22,7 @@ describe('chain-migrate: run()', () => {
   afterEach(() => sinon.restore());
 
   // ---------------------------------------------------------------- validation
-  it('throws if neither --hotels nor --siteUrls is provided', async () => {
+  it('throws if --ibeHotelIds is not provided', async () => {
     let thrown;
     try {
       await run(
@@ -32,7 +32,7 @@ describe('chain-migrate: run()', () => {
       );
     } catch (e) { thrown = e; }
     expect(thrown).to.exist;
-    expect(thrown.message).to.match(/--hotels.*--siteUrls/is);
+    expect(thrown.message).to.match(/--ibeHotelIds/i);
   });
 
   // ----------------------------------------------------------------
@@ -40,7 +40,7 @@ describe('chain-migrate: run()', () => {
   // Query order: resolveHotels → hotels → existing target (none) →
   //              INSERT → COUNT source → is_active=false → UPDATE hotels FK
   it('(B1/B2) inserts new credentials row when target client_id does not exist', async () => {
-    sequelize.query.onCall(0).resolves([{ hotel_id: 1 }]);                                 // resolveHotels
+    sequelize.query.onCall(0).resolves([{ id: 1 }]);                                 // resolveHotels
     sequelize.query.onCall(1).resolves([{                                                   // SELECT hotels
       id: 1, hotel_name: 'Test Hotel', hotel_code: 'TST', snt_hotel_group_credential_id: 10,
     }]);
@@ -63,7 +63,7 @@ describe('chain-migrate: run()', () => {
   // Query order: resolveHotels → hotels → existing target (found) →
   //              COUNT source → is_active=false → UPDATE hotels FK
   it('(A1/A2) reuses existing credentials row and skips INSERT', async () => {
-    sequelize.query.onCall(0).resolves([{ hotel_id: 1 }]);
+    sequelize.query.onCall(0).resolves([{ id: 1 }]);
     sequelize.query.onCall(1).resolves([{
       id: 1, hotel_name: 'Test Hotel', hotel_code: 'TST', snt_hotel_group_credential_id: 10,
     }]);
@@ -84,7 +84,7 @@ describe('chain-migrate: run()', () => {
   // Idempotency: hotel already on target → no UPDATE, no is_active change
   // toMove is empty → sourceCredIds is empty → no source chain queries at all
   it('skips UPDATE and is_active change for hotels already on target credentials', async () => {
-    sequelize.query.onCall(0).resolves([{ hotel_id: 1 }]);
+    sequelize.query.onCall(0).resolves([{ id: 1 }]);
     sequelize.query.onCall(1).resolves([{
       id: 1, hotel_name: 'Test Hotel', hotel_code: 'TST', snt_hotel_group_credential_id: 20,
     }]);
@@ -100,7 +100,7 @@ describe('chain-migrate: run()', () => {
   // ----------------------------------------------------------------
   // A1/B1: source still has other hotels → is_active stays true (no soft-delete)
   it('(A1/B1) does NOT set is_active=false when source chain still has remaining hotels', async () => {
-    sequelize.query.onCall(0).resolves([{ hotel_id: 1 }]);
+    sequelize.query.onCall(0).resolves([{ id: 1 }]);
     sequelize.query.onCall(1).resolves([{
       id: 1, hotel_name: 'Test Hotel', hotel_code: 'TST', snt_hotel_group_credential_id: 10,
     }]);
@@ -120,8 +120,8 @@ describe('chain-migrate: run()', () => {
   // Query order: resolveHotels×2 → hotels → existing target (none) →
   //              INSERT → COUNT source → is_active=false → UPDATE hotels FK
   it('(C1) processes multiple hotels and soft-deletes orphaned source chain', async () => {
-    sequelize.query.onCall(0).resolves([{ hotel_id: 1 }]);                                 // resolveHotels hotel 1
-    sequelize.query.onCall(1).resolves([{ hotel_id: 2 }]);                                 // resolveHotels hotel 2
+    sequelize.query.onCall(0).resolves([{ id: 1 }]);                                 // resolveHotels hotel 1
+    sequelize.query.onCall(1).resolves([{ id: 2 }]);                                 // resolveHotels hotel 2
     sequelize.query.onCall(2).resolves([                                                    // SELECT hotels
       { id: 1, hotel_name: 'Hotel A', hotel_code: 'HA', snt_hotel_group_credential_id: 10 },
       { id: 2, hotel_name: 'Hotel B', hotel_code: 'HB', snt_hotel_group_credential_id: 10 },
@@ -132,7 +132,7 @@ describe('chain-migrate: run()', () => {
     sequelize.query.onCall(6).resolves([null, 1]);                                         // UPDATE is_active=false
     sequelize.query.onCall(7).resolves([null, 2]);                                         // UPDATE hotels FK (both)
 
-    await run({ ...BASE_OPTIONS, hotels: '740:us,822:eu' }, sequelize, transaction);
+    await run({ ...BASE_OPTIONS, ibeHotelIds: '1,2' }, sequelize, transaction);
 
     const updateHotelsCall = sequelize.query.args.find(a =>
       /UPDATE hotels SET snt_hotel_group_credential_id/.test(a[0]),
@@ -144,39 +144,9 @@ describe('chain-migrate: run()', () => {
     expect(queries.some(q => /UPDATE snt_hotel_group_credentials SET is_active = false/.test(q))).to.be.true;
   });
 
-  // ----------------------------------------------------------------
-  // Site URL resolution
-  it('resolves hotels by --siteUrls and soft-deletes orphaned source', async () => {
-    sequelize.query.onCall(0).resolves([{ hotel_id: 5 }]);
-    sequelize.query.onCall(1).resolves([{
-      id: 5, hotel_name: 'URL Hotel', hotel_code: 'URL', snt_hotel_group_credential_id: 3,
-    }]);
-    sequelize.query.onCall(2).resolves([]);
-    sequelize.query.onCall(3).resolves([[{ id: 77 }], 1]);
-    sequelize.query.onCall(4).resolves([{ total: 1 }]);
-    sequelize.query.onCall(5).resolves([null, 1]);                                         // UPDATE is_active=false
-    sequelize.query.onCall(6).resolves([null, 1]);                                         // UPDATE hotels FK
-
-    await run(
-      {
-        siteUrls: 'https://testhotel.ibe.stayntouch.com',
-        targetChainName: 'New Chain',
-        targetClientId: 'client-abc',
-        targetClientSecret: 'secret-xyz',
-        execute: false,
-      },
-      sequelize,
-      transaction,
-    );
-
-    const queries = sequelize.query.args.map(a => a[0]);
-    expect(queries.some(q => /UPDATE hotels SET snt_hotel_group_credential_id/.test(q))).to.be.true;
-    expect(queries.some(q => /UPDATE snt_hotel_group_credentials SET is_active = false/.test(q))).to.be.true;
-  });
-
   // ---------------------------------------------------------------- Redis post-commit callback
   it('returns a post-commit function when hotels are moved (for Redis eviction)', async () => {
-    sequelize.query.onCall(0).resolves([{ hotel_id: 1 }]);
+    sequelize.query.onCall(0).resolves([{ id: 1 }]);
     sequelize.query.onCall(1).resolves([{
       id: 1, hotel_name: 'Test Hotel', hotel_code: 'TST', snt_hotel_group_credential_id: 10,
     }]);
@@ -201,7 +171,7 @@ describe('chain-migrate: run()', () => {
 
   it('returns undefined (no Redis cleanup) when no hotels are actually moved', async () => {
     // idempotency: hotel already on target credential
-    sequelize.query.onCall(0).resolves([{ hotel_id: 1 }]);
+    sequelize.query.onCall(0).resolves([{ id: 1 }]);
     sequelize.query.onCall(1).resolves([{
       id: 1, hotel_name: 'Test Hotel', hotel_code: 'TST', snt_hotel_group_credential_id: 20,
     }]);

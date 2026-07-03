@@ -7,7 +7,7 @@ describe('update-site-url: run()', () => {
   let sequelize, transaction;
 
   const BASE_OPTIONS = {
-    hotel: '740:us',
+    ibeHotelId: 1,
     newUrl: 'https://new.ibe.stayntouch.com',
     execute: false,
   };
@@ -20,7 +20,7 @@ describe('update-site-url: run()', () => {
   afterEach(() => sinon.restore());
 
   // ---------------------------------------------------------------- validation
-  it('throws if neither --hotel, --siteUrl, nor --ibeHotelId is provided', async () => {
+  it('throws if --ibeHotelId is not provided', async () => {
     let thrown;
     try {
       await run({ newUrl: 'https://new.ibe.stayntouch.com' }, sequelize, transaction);
@@ -29,56 +29,188 @@ describe('update-site-url: run()', () => {
     expect(thrown.message).to.match(/--ibeHotelId/i);
   });
 
-  // ----------------------------------------------------------------
-  // throws when more than one hotel is resolved
-  it('throws if more than one hotel is resolved', async () => {
-    sequelize.query.onCall(0).resolves([{ hotel_id: 1 }]);   // resolveHotels hotel 1
-    sequelize.query.onCall(1).resolves([{ hotel_id: 2 }]);   // resolveHotels hotel 2
-
+  it('throws a meaningful error when multiple hotel ids are provided', async () => {
     let thrown;
     try {
-      await run({ ...BASE_OPTIONS, hotel: '740:us,822:eu' }, sequelize, transaction);
+      await run(
+        { ibeHotelId: '165,95', newUrl: 'https://new.ibe.stayntouch.com' },
+        sequelize,
+        transaction,
+      );
     } catch (e) { thrown = e; }
     expect(thrown).to.exist;
-    expect(thrown.message).to.match(/exactly one hotel/i);
+    expect(thrown.message).to.match(/must be a single internal hotels\.id/);
+  });
+
+  it('throws if --newUrl has an unrecognized suffix', async () => {
+    let thrown;
+    try {
+      await run({ ibeHotelId: 1, newUrl: 'https://new.example.com' }, sequelize, transaction);
+    } catch (e) { thrown = e; }
+    expect(thrown).to.exist;
+    expect(thrown.message).to.match(/must end with/i);
   });
 
   // ----------------------------------------------------------------
-  // updates an existing siteurl row
-  it('updates existing siteurl setting', async () => {
-    sequelize.query.onCall(0).resolves([{ hotel_id: 1 }]);                                        // resolveHotels
-    sequelize.query.onCall(1).resolves([{ attribute_value: 'https://old.ibe.stayntouch.com' }]);  // SELECT existing
-    sequelize.query.onCall(2).resolves([null, 1]);                                                 // UPDATE
+  // both http and https rows already exist → both get UPDATEd
+  it('updates both existing http and https rows with the new domain', async () => {
+    sequelize.query.onCall(0).resolves([{ id: 1 }]);                                       // resolveHotels
+    sequelize.query.onCall(1).resolves([                                                    // SELECT existing rows
+      { id: 10, attribute_value: 'https://old.ibe.stayntouch.com' },
+      { id: 11, attribute_value: 'http://old.ibe.stayntouch.com' },
+    ]);
+    sequelize.query.onCall(2).resolves([null, 1]);                                          // UPDATE http row
+    sequelize.query.onCall(3).resolves([null, 1]);                                          // UPDATE https row
 
     await run({ ...BASE_OPTIONS }, sequelize, transaction);
 
-    const updateCall = sequelize.query.args.find(a =>
+    const updateCalls = sequelize.query.args.filter(a =>
       /UPDATE hotels_settings SET attribute_value/.test(a[0]),
     );
-    expect(updateCall).to.exist;
-    expect(updateCall[1].replacements.newUrl).to.equal('https://new.ibe.stayntouch.com');
-    expect(updateCall[1].replacements.hotelId).to.equal(1);
+    expect(updateCalls).to.have.length(2);
+
+    const httpUpdate = updateCalls.find(a => a[1].replacements.id === 11);
+    expect(httpUpdate[1].replacements.newValue).to.equal('http://new.ibe.stayntouch.com');
+
+    const httpsUpdate = updateCalls.find(a => a[1].replacements.id === 10);
+    expect(httpsUpdate[1].replacements.newValue).to.equal('https://new.ibe.stayntouch.com');
+
+    const insertCalls = sequelize.query.args.filter(a => /INSERT INTO hotels_settings/.test(a[0]));
+    expect(insertCalls).to.have.length(0);
   });
 
   // ----------------------------------------------------------------
-  // inserts when no existing row is found
-  it('inserts siteurl when no existing row found', async () => {
-    sequelize.query.onCall(0).resolves([{ hotel_id: 1 }]);   // resolveHotels
-    sequelize.query.onCall(1).resolves([]);                   // SELECT existing → none
-    sequelize.query.onCall(2).resolves([[{ id: 99 }], 1]);   // INSERT
+  // only https exists → https gets UPDATEd, http gets INSERTed
+  it('inserts the missing protocol variant when only one row exists', async () => {
+    sequelize.query.onCall(0).resolves([{ id: 1 }]);
+    sequelize.query.onCall(1).resolves([{ id: 10, attribute_value: 'https://old.ibe.stayntouch.com' }]);
+    sequelize.query.onCall(2).resolves([[{ id: 99 }], 1]);                                  // INSERT http row
+    sequelize.query.onCall(3).resolves([null, 1]);                                          // UPDATE https row
 
     await run({ ...BASE_OPTIONS }, sequelize, transaction);
 
-    const queries = sequelize.query.args.map(a => a[0]);
-    expect(queries.some(q => /INSERT INTO hotels_settings/.test(q))).to.be.true;
+    const insertCall = sequelize.query.args.find(a => /INSERT INTO hotels_settings/.test(a[0]));
+    expect(insertCall).to.exist;
+    expect(insertCall[1].replacements.newValue).to.equal('http://new.ibe.stayntouch.com');
+
+    const updateCall = sequelize.query.args.find(a => /UPDATE hotels_settings SET attribute_value/.test(a[0]));
+    expect(updateCall).to.exist;
+    expect(updateCall[1].replacements.newValue).to.equal('https://new.ibe.stayntouch.com');
   });
+
+  // ----------------------------------------------------------------
+  // no rows exist → both get INSERTed
+  it('inserts both http and https rows when none exist', async () => {
+    sequelize.query.onCall(0).resolves([{ id: 1 }]);
+    sequelize.query.onCall(1).resolves([]);
+    sequelize.query.onCall(2).resolves([[{ id: 98 }], 1]);
+    sequelize.query.onCall(3).resolves([[{ id: 99 }], 1]);
+
+    await run({ ...BASE_OPTIONS }, sequelize, transaction);
+
+    const insertCalls = sequelize.query.args.filter(a => /INSERT INTO hotels_settings/.test(a[0]));
+    expect(insertCalls).to.have.length(2);
+    const values = insertCalls.map(a => a[1].replacements.newValue);
+    expect(values).to.include('http://new.ibe.stayntouch.com');
+    expect(values).to.include('https://new.ibe.stayntouch.com');
+  });
+
+  // ----------------------------------------------------------------
+  // INSERTs must satisfy the real schema's NOT NULL columns
+  it('includes setting_type and created_date on INSERT', async () => {
+    sequelize.query.onCall(0).resolves([{ id: 1 }]);
+    sequelize.query.onCall(1).resolves([]);
+    sequelize.query.onCall(2).resolves([[{ id: 98 }], 1]);
+    sequelize.query.onCall(3).resolves([[{ id: 99 }], 1]);
+
+    await run({ ...BASE_OPTIONS }, sequelize, transaction);
+
+    const insertCalls = sequelize.query.args.filter(a => /INSERT INTO hotels_settings/.test(a[0]));
+    for (const call of insertCalls) {
+      expect(call[0]).to.match(/setting_type/);
+      expect(call[0]).to.match(/created_date/);
+      expect(call[0]).to.match(/'general'/);
+    }
+  });
+
+  // ----------------------------------------------------------------
+  // legacy rows with no http://https:// prefix get repaired in place, not
+  // left behind while new rows are inserted alongside them
+  it('repairs rows with no protocol prefix instead of inserting new ones', async () => {
+    sequelize.query.onCall(0).resolves([{ id: 1 }]);
+    sequelize.query.onCall(1).resolves([                                                    // SELECT — duplicate bare rows
+      { id: 20, attribute_value: 'old.ibe.stayntouch.com' },
+      { id: 21, attribute_value: 'old.ibe.stayntouch.com' },
+    ]);
+    sequelize.query.onCall(2).resolves([null, 1]);
+    sequelize.query.onCall(3).resolves([null, 1]);
+
+    await run({ ...BASE_OPTIONS }, sequelize, transaction);
+
+    const insertCalls = sequelize.query.args.filter(a => /INSERT INTO hotels_settings/.test(a[0]));
+    expect(insertCalls).to.have.length(0);
+
+    const updateCalls = sequelize.query.args.filter(a =>
+      /UPDATE hotels_settings SET attribute_value/.test(a[0]),
+    );
+    expect(updateCalls).to.have.length(2);
+    expect(updateCalls.find(a => a[1].replacements.id === 20)[1].replacements.newValue)
+      .to.equal('http://new.ibe.stayntouch.com');
+    expect(updateCalls.find(a => a[1].replacements.id === 21)[1].replacements.newValue)
+      .to.equal('https://new.ibe.stayntouch.com');
+  });
+
+  // ----------------------------------------------------------------
+  // extra/duplicate rows beyond the one http + one https needed are left alone
+  it('leaves extra duplicate rows untouched', async () => {
+    sequelize.query.onCall(0).resolves([{ id: 1 }]);
+    sequelize.query.onCall(1).resolves([                                                    // SELECT — extra http dup
+      { id: 30, attribute_value: 'http://old.ibe.stayntouch.com' },
+      { id: 31, attribute_value: 'https://old.ibe.stayntouch.com' },
+      { id: 32, attribute_value: 'http://old.ibe.stayntouch.com' },
+    ]);
+    sequelize.query.onCall(2).resolves([null, 1]);
+    sequelize.query.onCall(3).resolves([null, 1]);
+
+    await run({ ...BASE_OPTIONS }, sequelize, transaction);
+
+    const writeCalls = sequelize.query.args.filter(a =>
+      /UPDATE hotels_settings SET attribute_value|INSERT INTO hotels_settings/.test(a[0]),
+    );
+    expect(writeCalls).to.have.length(2);
+    const touchedIds = writeCalls.map(a => a[1].replacements.id).filter(Boolean);
+    expect(touchedIds).to.not.include(32);
+  });
+
+  // ----------------------------------------------------------------
+  // accepts --newUrl in all supported input formats
+  for (const [label, input] of [
+    ['https:// with trailing slash', 'https://new.ibe.stayntouch.com/'],
+    ['http://', 'http://new.ibe.stayntouch.com'],
+    ['bare domain', 'new.ibe.stayntouch.com'],
+  ]) {
+    it(`accepts --newUrl as ${label}`, async () => {
+      sequelize.query.onCall(0).resolves([{ id: 1 }]);
+      sequelize.query.onCall(1).resolves([]);
+      sequelize.query.onCall(2).resolves([[{ id: 98 }], 1]);
+      sequelize.query.onCall(3).resolves([[{ id: 99 }], 1]);
+
+      await run({ ibeHotelId: 1, newUrl: input, execute: false }, sequelize, transaction);
+
+      const insertCalls = sequelize.query.args.filter(a => /INSERT INTO hotels_settings/.test(a[0]));
+      const values = insertCalls.map(a => a[1].replacements.newValue);
+      expect(values).to.include('https://new.ibe.stayntouch.com');
+      expect(values).to.include('http://new.ibe.stayntouch.com');
+    });
+  }
 
   // ----------------------------------------------------------------
   // resolves hotel by --ibeHotelId
-  it('resolves hotel by --ibeHotelId and updates siteurl', async () => {
-    sequelize.query.onCall(0).resolves([{ id: 691 }]);                                              // resolveHotels (ibeHotelId method)
-    sequelize.query.onCall(1).resolves([{ attribute_value: 'https://old.ibe.stayntouch.com' }]);   // SELECT existing
-    sequelize.query.onCall(2).resolves([null, 1]);                                                   // UPDATE
+  it('resolves hotel by --ibeHotelId', async () => {
+    sequelize.query.onCall(0).resolves([{ id: 691 }]);
+    sequelize.query.onCall(1).resolves([]);
+    sequelize.query.onCall(2).resolves([[{ id: 98 }], 1]);
+    sequelize.query.onCall(3).resolves([[{ id: 99 }], 1]);
 
     await run(
       { ibeHotelId: 691, newUrl: 'https://new.ibe.stayntouch.com', execute: false },
@@ -86,35 +218,7 @@ describe('update-site-url: run()', () => {
       transaction,
     );
 
-    const updateCall = sequelize.query.args.find(a =>
-      /UPDATE hotels_settings SET attribute_value/.test(a[0]),
-    );
-    expect(updateCall).to.exist;
-    expect(updateCall[1].replacements.hotelId).to.equal(691);
-    expect(updateCall[1].replacements.newUrl).to.equal('https://new.ibe.stayntouch.com');
-  });
-
-  // ----------------------------------------------------------------
-  // resolves hotel by --siteUrls
-  it('resolves hotel by --siteUrls and updates siteurl', async () => {
-    sequelize.query.onCall(0).resolves([{ hotel_id: 7 }]);                                        // resolveHotels (siteUrl method)
-    sequelize.query.onCall(1).resolves([{ attribute_value: 'https://old.ibe.stayntouch.com' }]);  // SELECT existing
-    sequelize.query.onCall(2).resolves([null, 1]);                                                 // UPDATE
-
-    await run(
-      {
-        siteUrl: 'https://old.ibe.stayntouch.com',
-        newUrl: 'https://new.ibe.stayntouch.com',
-        execute: false,
-      },
-      sequelize,
-      transaction,
-    );
-
-    const updateCall = sequelize.query.args.find(a =>
-      /UPDATE hotels_settings SET attribute_value/.test(a[0]),
-    );
-    expect(updateCall).to.exist;
-    expect(updateCall[1].replacements.hotelId).to.equal(7);
+    const insertCalls = sequelize.query.args.filter(a => /INSERT INTO hotels_settings/.test(a[0]));
+    expect(insertCalls.every(a => a[1].replacements.hotelId === 691)).to.be.true;
   });
 });

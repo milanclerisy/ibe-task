@@ -7,7 +7,7 @@ describe('feature-toggle: run()', () => {
   let sequelize, transaction;
 
   const BASE_OPTIONS = {
-    hotels: '740:us',
+    ibeHotelIds: '1',
     feature: 'some_feature_code',
     enable: true,
     disable: false,
@@ -26,7 +26,7 @@ describe('feature-toggle: run()', () => {
     let thrown;
     try {
       await run(
-        { hotels: '740:us', feature: 'x', enable: true, disable: true },
+        { ibeHotelIds: '1', feature: 'x', enable: true, disable: true },
         sequelize,
         transaction,
       );
@@ -39,7 +39,7 @@ describe('feature-toggle: run()', () => {
     let thrown;
     try {
       await run(
-        { hotels: '740:us', feature: 'x', enable: false, disable: false },
+        { ibeHotelIds: '1', feature: 'x', enable: false, disable: false },
         sequelize,
         transaction,
       );
@@ -120,7 +120,7 @@ describe('feature-toggle: run()', () => {
   // Query order: feature lookup → resolveHotels → hotels_settings → UPSERT
   it('enables feature for a single hotel', async () => {
     sequelize.query.onCall(0).resolves([{ id: 5, name: 'My Feature', enabled_globally: false }]); // feature lookup
-    sequelize.query.onCall(1).resolves([{ hotel_id: 1 }]);                                          // resolveHotels
+    sequelize.query.onCall(1).resolves([{ id: 1 }]);                                                // resolveHotels
     sequelize.query.onCall(2).resolves([{ hotel_id: 1, snt_hotel_id: '740', region: 'us' }]);      // hotels_settings
     sequelize.query.onCall(3).resolves([[null], 1]);                                                  // UPSERT
 
@@ -137,7 +137,7 @@ describe('feature-toggle: run()', () => {
 
   it('disables feature for a single hotel', async () => {
     sequelize.query.onCall(0).resolves([{ id: 5, name: 'My Feature', enabled_globally: true }]);
-    sequelize.query.onCall(1).resolves([{ hotel_id: 1 }]);
+    sequelize.query.onCall(1).resolves([{ id: 1 }]);
     sequelize.query.onCall(2).resolves([{ hotel_id: 1, snt_hotel_id: '740', region: 'us' }]);
     sequelize.query.onCall(3).resolves([[null], 1]);
 
@@ -154,8 +154,8 @@ describe('feature-toggle: run()', () => {
   // Query order: feature lookup → resolveHotels×2 → hotels_settings → UPSERT×2
   it('processes multiple hotels with separate upserts', async () => {
     sequelize.query.onCall(0).resolves([{ id: 5, name: 'My Feature', enabled_globally: false }]); // feature lookup
-    sequelize.query.onCall(1).resolves([{ hotel_id: 1 }]);                                          // resolveHotels hotel 1
-    sequelize.query.onCall(2).resolves([{ hotel_id: 2 }]);                                          // resolveHotels hotel 2
+    sequelize.query.onCall(1).resolves([{ id: 1 }]);                                                // resolveHotels hotel 1
+    sequelize.query.onCall(2).resolves([{ id: 2 }]);                                                // resolveHotels hotel 2
     sequelize.query.onCall(3).resolves([                                                              // hotels_settings both
       { hotel_id: 1, snt_hotel_id: '740', region: 'us' },
       { hotel_id: 2, snt_hotel_id: '822', region: 'eu' },
@@ -163,37 +163,11 @@ describe('feature-toggle: run()', () => {
     sequelize.query.onCall(4).resolves([[null], 1]);                                                  // UPSERT hotel 1
     sequelize.query.onCall(5).resolves([[null], 1]);                                                  // UPSERT hotel 2
 
-    await run({ ...BASE_OPTIONS, hotels: '740:us,822:eu' }, sequelize, transaction);
+    await run({ ...BASE_OPTIONS, ibeHotelIds: '1,2' }, sequelize, transaction);
 
     const upsertCalls = sequelize.query.args.filter(a =>
       /INSERT INTO hotel_feature_toggles/.test(a[0]),
     );
     expect(upsertCalls).to.have.length(2);
-  });
-
-  // ---------------------------------------------------------------- siteUrl resolution
-  // Query order: feature lookup → resolveHotels → hotels_settings → UPSERT
-  it('resolves hotels by --siteUrls and upserts', async () => {
-    sequelize.query.onCall(0).resolves([{ id: 7, name: 'Some Feature', enabled_globally: false }]); // feature lookup
-    sequelize.query.onCall(1).resolves([{ hotel_id: 5 }]);                                            // resolveHotels via siteUrl
-    sequelize.query.onCall(2).resolves([{ hotel_id: 5, snt_hotel_id: '999', region: 'us' }]);        // hotels_settings
-    sequelize.query.onCall(3).resolves([[null], 1]);                                                    // UPSERT
-
-    await run(
-      {
-        siteUrls: 'https://hotel.ibe.stayntouch.com',
-        feature: 'some_code',
-        enable: true,
-        disable: false,
-        execute: false,
-      },
-      sequelize,
-      transaction,
-    );
-
-    const upsertCall = sequelize.query.args.find(a =>
-      /INSERT INTO hotel_feature_toggles/.test(a[0]),
-    );
-    expect(upsertCall).to.exist;
   });
 });

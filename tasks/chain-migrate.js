@@ -2,20 +2,17 @@
 
 const { QueryTypes } = require('sequelize');
 const { resolveHotels } = require('../lib/resolve-hotels');
-const { splitList, parseHotelPairs } = require('../lib/args');
+const { splitList } = require('../lib/args');
 const { wrapTask } = require('../lib/wrap-task');
 const { clearRedisByKeys } = require('../lib/redis');
 
 async function run(options, sequelize, transaction) {
-  const pairs = parseHotelPairs(options.hotels, options.region);
-  const siteUrls = splitList(options.siteUrls);
+  const ibeHotelIds = splitList(options.ibeHotelIds).map(Number);
 
-  if (pairs.length === 0 && siteUrls.length === 0) {
+  if (ibeHotelIds.length === 0) {
     throw new Error(
-      'Identify one or more hotels (methods can be mixed):\n' +
-        '  (A) --hotels=<id:region,...>   e.g. --hotels=740:us,822:eu\n' +
-        '      (or --hotels=740,822 --region=us when all share one region)\n' +
-        '  (B) --siteUrls=<IBE URL,...>   e.g. --siteUrls=https://a.ibe.stayntouch.com',
+      'Identify one or more hotels:\n' +
+        '  --ibeHotelIds=<hotels.id,...>   e.g. --ibeHotelIds=691,822',
     );
   }
 
@@ -28,16 +25,13 @@ async function run(options, sequelize, transaction) {
   console.log(' Chain migration (append-only: INSERT/reuse + re-point FK)');
   console.log('============================================================');
   console.log(` Mode            : ${mode}`);
-  if (pairs.length)
-    console.log(` snt_hotel_id(s) : ${pairs.map(p => `${p.sntHotelId}:${p.region}`).join(', ')}`);
-  if (siteUrls.length)
-    console.log(` siteUrl(s)      : ${siteUrls.join(', ')}`);
+  console.log(` ibeHotelId(s)   : ${ibeHotelIds.join(', ')}`);
   console.log(` Target chain    : ${targetChainName}`);
   console.log(` Target clientId : ${targetClientId}`);
   console.log('------------------------------------------------------------');
 
   // 1) Resolve identifiers → internal hotels.id
-  const resolved = await resolveHotels({ pairs, siteUrls }, sequelize, transaction);
+  const resolved = await resolveHotels({ ibeHotelIds }, sequelize, transaction);
   const hotelIds = resolved.map(r => r.hotelId);
 
   const hotels = await sequelize.query(
@@ -181,13 +175,7 @@ function register(program) {
         'Append-only: inserts new credentials (or reuses by client_id) and re-points hotel FK.\n' +
         'Defaults to DRY RUN — pass --execute to commit.',
     )
-    .option(
-      '--hotels <ids>',
-      'Comma-separated snt_hotel_id:region pairs (e.g. 740:us,822:eu). ' +
-        'Omit :region per token if using --region as fallback.',
-    )
-    .option('--siteUrls <urls>', 'Comma-separated IBE site URLs')
-    .option('--region <region>', 'Default region fallback for tokens without their own :region')
+    .requiredOption('--ibeHotelIds <ids>', 'Comma-separated internal hotels.id values (e.g. 691,822)')
     .requiredOption('--targetChainName <name>',     'Target chain name')
     .requiredOption('--targetClientId <id>',         'Target chain OAuth client ID')
     .requiredOption('--targetClientSecret <secret>', 'Target chain OAuth client secret')
